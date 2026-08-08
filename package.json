@@ -5,8 +5,9 @@
   "main": "src/main/main.js",
   "scripts": {
     "start": "node start.js",
-    "build": "electron-builder --win",
-    "build:dir": "electron-builder --win --dir"
+    "build": "electron-builder --win --x64",
+    "build:dir": "electron-builder --win --x64 --dir",
+    "build:arm64": "electron-builder --win --arm64"
   },
   "author": "",
   "license": "MIT",
@@ -32,10 +33,6 @@
         {
           "target": "nsis",
           "arch": ["x64"]
-        },
-        {
-          "target": "nsis",
-          "arch": ["arm64"]
         }
       ]
     },
