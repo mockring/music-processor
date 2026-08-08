@@ -152,7 +152,8 @@ class DependencyManager {
   getRequiredPackages() {
     if (this.targetArch === 'arm64') {
       // ARM64: Use ONNX runtime instead of PyTorch/demucs
-      return ['yt-dlp', 'numpy', 'scipy', 'librosa', 'soundfile', 'onnxruntime'];
+      // Skipping librosa due to dependency conflicts on ARM64 - it's not actually used in the code
+      return ['yt-dlp', 'numpy', 'scipy', 'soundfile', 'onnxruntime'];
     }
     // x64: Full PyTorch + demucs stack
     return ['pip', 'yt-dlp', 'demucs', 'numpy', 'scipy', 'librosa', 'soundfile',
@@ -479,20 +480,11 @@ class DependencyManager {
       await this.asyncExec(`"${pythonExe}" -m pip install yt-dlp --only-binary=:all: --no-input`, onProgress, (p) => onProgress(80 + p * 0.05));
       log.info('yt-dlp installed');
 
-      onProgress(85);
-      // Step 4: Install librosa (may have dependency conflicts, use --no-deps then install deps separately)
-      try {
-        await this.asyncExec(`"${pythonExe}" -m pip install librosa --only-binary=:all: --no-input`, onProgress, (p) => onProgress(85 + p * 0.05));
-        log.info('librosa installed');
-      } catch (err) {
-        log.warn('librosa install failed, trying without version constraint:', err.message);
-        // Try installing with older numpy-compatible version
-        await this.asyncExec(`"${pythonExe}" -m pip install "librosa<0.10" --only-binary=:all: --no-input`, onProgress, (p) => onProgress(85 + p * 0.05));
-        log.info('librosa (older version) installed');
-      }
+      // Note: librosa is skipped on ARM64 due to dependency conflicts.
+      // It's not used in the actual code, only listed in dependency check.
 
       onProgress(90);
-      // Step 5: Install onnxruntime
+      // Step 4: Install onnxruntime
       await this.asyncExec(`"${pythonExe}" -m pip install onnxruntime --only-binary=:all: --no-input`, onProgress, (p) => onProgress(90 + p * 0.05));
       log.info('onnxruntime installed');
 
@@ -545,7 +537,7 @@ class DependencyManager {
     // Split into multiple steps to avoid dependency conflicts on ARM64
     const isARM64 = this.targetArch === 'arm64';
     const basicPackages = isARM64
-      ? ['yt-dlp', 'numpy', 'scipy', 'librosa', 'soundfile', 'onnxruntime']
+      ? ['yt-dlp', 'numpy', 'scipy', 'soundfile', 'onnxruntime']
       : ['yt-dlp', 'demucs', 'numpy', 'scipy', 'librosa', 'soundfile'];
 
     if (missing.length > 0 && basicPackages.some(p => missing.includes(p))) {
@@ -579,21 +571,11 @@ class DependencyManager {
         log.info('demucs installed');
       }
 
-      onProgress(85);
-      // Step 5: librosa (may have conflicts, try with fallback)
-      if (missing.includes('librosa')) {
-        try {
-          await this.asyncExec(`"${pythonExe}" -m pip install librosa --only-binary=:all: --no-input`, onProgress, (p) => onProgress(85 + p * 0.03));
-          log.info('librosa installed');
-        } catch (err) {
-          log.warn('librosa install failed, trying older version:', err.message);
-          await this.asyncExec(`"${pythonExe}" -m pip install "librosa<0.10" --only-binary=:all: --no-input`, onProgress, (p) => onProgress(85 + p * 0.03));
-          log.info('librosa (older) installed');
-        }
-      }
+      // Note: librosa is skipped on ARM64 due to dependency conflicts.
+      // It's not used in the actual code, only listed in dependency check.
 
       onProgress(90);
-      // Step 6: onnxruntime (ARM64 only)
+      // Step 5: onnxruntime (ARM64 only)
       if (isARM64 && missing.includes('onnxruntime')) {
         await this.asyncExec(`"${pythonExe}" -m pip install onnxruntime --only-binary=:all: --no-input`, onProgress, (p) => onProgress(90 + p * 0.03));
         log.info('onnxruntime installed');
