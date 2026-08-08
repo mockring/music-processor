@@ -7,6 +7,8 @@ class Downloader {
   constructor(fileManager) {
     this.fileManager = fileManager;
     this.currentProcess = null;
+    // Detect architecture
+    this.isARM64 = process.arch === 'arm64';
   }
 
   cancel() {
@@ -18,16 +20,18 @@ class Downloader {
 
   getResourcesPath() {
     // In packaged app: process.resourcesPath = .../Music Ring/resources
-    // Python is stored at: .../Music Ring/resources/python
+    // Python is stored at: .../Music Ring/resources/python or python-arm64
     return process.resourcesPath || path.join(__dirname, '../../../resources');
   }
 
   getPythonExePath() {
-    return path.join(this.getResourcesPath(), 'python', 'python.exe');
+    const pythonDir = this.isARM64 ? 'python-arm64' : 'python';
+    return path.join(this.getResourcesPath(), pythonDir, 'python.exe');
   }
 
   getFFmpegBinPath() {
-    return path.join(this.getResourcesPath(), 'ffmpeg', 'bin');
+    const ffmpegDir = this.isARM64 ? 'ffmpeg-arm64' : 'ffmpeg';
+    return path.join(this.getResourcesPath(), ffmpegDir, 'bin');
   }
 
   async download(url, onProgress) {
