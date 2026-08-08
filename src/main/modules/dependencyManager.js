@@ -463,9 +463,38 @@ class DependencyManager {
       log.info('setuptools and wheel installed');
 
       // Install basic audio processing packages (no PyTorch for ARM64 - use ONNX instead)
+      // Split into multiple steps to avoid dependency conflicts on ARM64
       onProgress(65);
-      await this.asyncExec(`"${pythonExe}" -m pip install yt-dlp numpy scipy librosa soundfile onnxruntime --only-binary=:all: --no-input`, onProgress, (p) => onProgress(65 + p * 0.3));
-      log.info('Basic packages and ONNX runtime installed');
+      // Step 1: Install numpy and scipy first (these have ARM64 wheels)
+      await this.asyncExec(`"${pythonExe}" -m pip install numpy scipy --only-binary=:all: --no-input`, onProgress, (p) => onProgress(65 + p * 0.1));
+      log.info('numpy and scipy installed');
+
+      onProgress(75);
+      // Step 2: Install soundfile (audio I/O)
+      await this.asyncExec(`"${pythonExe}" -m pip install soundfile --only-binary=:all: --no-input`, onProgress, (p) => onProgress(75 + p * 0.05));
+      log.info('soundfile installed');
+
+      onProgress(80);
+      // Step 3: Install yt-dlp
+      await this.asyncExec(`"${pythonExe}" -m pip install yt-dlp --only-binary=:all: --no-input`, onProgress, (p) => onProgress(80 + p * 0.05));
+      log.info('yt-dlp installed');
+
+      onProgress(85);
+      // Step 4: Install librosa (may have dependency conflicts, use --no-deps then install deps separately)
+      try {
+        await this.asyncExec(`"${pythonExe}" -m pip install librosa --only-binary=:all: --no-input`, onProgress, (p) => onProgress(85 + p * 0.05));
+        log.info('librosa installed');
+      } catch (err) {
+        log.warn('librosa install failed, trying without version constraint:', err.message);
+        // Try installing with older numpy-compatible version
+        await this.asyncExec(`"${pythonExe}" -m pip install "librosa<0.10" --only-binary=:all: --no-input`, onProgress, (p) => onProgress(85 + p * 0.05));
+        log.info('librosa (older version) installed');
+      }
+
+      onProgress(90);
+      // Step 5: Install onnxruntime
+      await this.asyncExec(`"${pythonExe}" -m pip install onnxruntime --only-binary=:all: --no-input`, onProgress, (p) => onProgress(90 + p * 0.05));
+      log.info('onnxruntime installed');
 
       // Cleanup
       onProgress(95);
@@ -513,16 +542,62 @@ class DependencyManager {
     }
 
     // Install basic packages if any are missing
-    const basicPackages = this.targetArch === 'arm64'
+    // Split into multiple steps to avoid dependency conflicts on ARM64
+    const isARM64 = this.targetArch === 'arm64';
+    const basicPackages = isARM64
       ? ['yt-dlp', 'numpy', 'scipy', 'librosa', 'soundfile', 'onnxruntime']
       : ['yt-dlp', 'demucs', 'numpy', 'scipy', 'librosa', 'soundfile'];
-    const missingBasic = basicPackages.filter(p => missing.includes(p));
-    if (missingBasic.length > 0) {
-      log.info('Installing missing basic packages:', missingBasic);
-      onProgress(65);
-      // Use --only-binary=:all: to prevent maturin/rust compilation requirement
-      await this.asyncExec(`"${pythonExe}" -m pip install ${missingBasic.join(' ')} --only-binary=:all: --no-input`, onProgress, (p) => onProgress(65 + p * 0.05));
-      log.info('Basic packages installed');
+
+    if (missing.length > 0 && basicPackages.some(p => missing.includes(p))) {
+      log.info('Installing missing basic packages for', this.targetArch);
+
+      // Step 1: numpy and scipy first
+      if (missing.includes('numpy') || missing.includes('scipy')) {
+        onProgress(65);
+        await this.asyncExec(`"${pythonExe}" -m pip install numpy scipy --only-binary=:all: --no-input`, onProgress, (p) => onProgress(65 + p * 0.05));
+        log.info('numpy/scipy installed');
+      }
+
+      onProgress(70);
+      // Step 2: soundfile
+      if (missing.includes('soundfile')) {
+        await this.asyncExec(`"${pythonExe}" -m pip install soundfile --only-binary=:all: --no-input`, onProgress, (p) => onProgress(70 + p * 0.03));
+        log.info('soundfile installed');
+      }
+
+      onProgress(75);
+      // Step 3: yt-dlp
+      if (missing.includes('yt-dlp')) {
+        await this.asyncExec(`"${pythonExe}" -m pip install yt-dlp --only-binary=:all: --no-input`, onProgress, (p) => onProgress(75 + p * 0.03));
+        log.info('yt-dlp installed');
+      }
+
+      onProgress(80);
+      // Step 4: demucs (x64 only)
+      if (!isARM64 && missing.includes('demucs')) {
+        await this.asyncExec(`"${pythonExe}" -m pip install demucs --only-binary=:all: --no-input`, onProgress, (p) => onProgress(80 + p * 0.03));
+        log.info('demucs installed');
+      }
+
+      onProgress(85);
+      // Step 5: librosa (may have conflicts, try with fallback)
+      if (missing.includes('librosa')) {
+        try {
+          await this.asyncExec(`"${pythonExe}" -m pip install librosa --only-binary=:all: --no-input`, onProgress, (p) => onProgress(85 + p * 0.03));
+          log.info('librosa installed');
+        } catch (err) {
+          log.warn('librosa install failed, trying older version:', err.message);
+          await this.asyncExec(`"${pythonExe}" -m pip install "librosa<0.10" --only-binary=:all: --no-input`, onProgress, (p) => onProgress(85 + p * 0.03));
+          log.info('librosa (older) installed');
+        }
+      }
+
+      onProgress(90);
+      // Step 6: onnxruntime (ARM64 only)
+      if (isARM64 && missing.includes('onnxruntime')) {
+        await this.asyncExec(`"${pythonExe}" -m pip install onnxruntime --only-binary=:all: --no-input`, onProgress, (p) => onProgress(90 + p * 0.03));
+        log.info('onnxruntime installed');
+      }
     }
 
     // Install PyTorch if missing (x64 only - use torch 2.9.0 which works with soundfile)
