@@ -36,7 +36,17 @@ class DemucsRunner {
     // Python is stored at: .../Music Ring/resources/python
     // In development: __dirname = .../musictool/src/main/modules
     // We want: .../musictool/resources/ (for development)
-    return process.resourcesPath || path.join(__dirname, '../../../resources');
+    const resPath = process.resourcesPath || path.join(__dirname, '../../../resources');
+
+    // ===== DIAGNOSTIC LOG =====
+    log.info('========== DIAGNOSTIC: DemucsRunner.getResourcesPath ==========');
+    log.info('process.resourcesPath:', process.resourcesPath);
+    log.info('__dirname:', __dirname);
+    log.info('Returned resourcesPath:', resPath);
+    log.info('===============================================================');
+    // ===== END DIAGNOSTIC LOG =====
+
+    return resPath;
   }
 
   getPythonExePath() {

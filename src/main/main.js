@@ -67,6 +67,28 @@ app.whenReady().then(async () => {
   const targetArch = getTargetArchitecture();
   log.info(`Target architecture: ${targetArch}`);
 
+  // ===== DIAGNOSTIC LOGS =====
+  log.info('========== DIAGNOSTIC: main.js startup ==========');
+  log.info('process.arch:', process.arch);
+  log.info('process.platform:', process.platform);
+  log.info('process.resourcesPath:', process.resourcesPath);
+  log.info('app.isPackaged:', app.isPackaged);
+  log.info('app.getAppPath():', app.getAppPath());
+  log.info('app.getPath("exe"):', app.getPath('exe'));
+  log.info('__dirname:', __dirname);
+  log.info('================================================');
+
+  // Check what's in the resources directory
+  const fs = require('fs');
+  if (process.resourcesPath) {
+    log.info('Resources path exists:', fs.existsSync(process.resourcesPath));
+    if (fs.existsSync(process.resourcesPath)) {
+      log.info('Resources contents:', fs.readdirSync(process.resourcesPath));
+    }
+  }
+  log.info('================================================');
+  // ===== END DIAGNOSTIC LOGS =====
+
   // Initialize dependency manager with target architecture
   dependencyManager = new DependencyManager(targetArch);
 

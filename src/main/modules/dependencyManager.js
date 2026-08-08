@@ -18,11 +18,47 @@ class DependencyManager {
     // Python should go to: .../Music Ring/resources/python or python-arm64
     this.resourcesPath = process.resourcesPath || path.join(__dirname, '../../../resources');
 
+    // ===== DIAGNOSTIC LOGS =====
+    log.info('========== DIAGNOSTIC: DependencyManager ==========');
+    log.info('targetArch:', this.targetArch);
+    log.info('process.arch:', process.arch);
+    log.info('app.isPackaged:', app.isPackaged);
+    log.info('process.resourcesPath:', process.resourcesPath);
+    log.info('app.getAppPath():', app.getAppPath());
+    log.info('app.getPath("exe"):', app.getPath('exe'));
+    log.info('app.getPath("userData"):', app.getPath('userData'));
+    log.info('__dirname:', __dirname);
+    log.info('Initial this.resourcesPath:', this.resourcesPath);
+    log.info('==================================================');
+    // ===== END DIAGNOSTIC LOGS =====
+
     const pythonDir = this.targetArch === 'arm64' ? 'python-arm64' : 'python';
     const ffmpegDir = this.targetArch === 'arm64' ? 'ffmpeg-arm64' : 'ffmpeg';
 
     this.pythonPath = path.join(this.resourcesPath, pythonDir);
     this.ffmpegPath = path.join(this.resourcesPath, ffmpegDir);
+
+    // ===== DIAGNOSTIC LOGS =====
+    log.info('this.pythonPath:', this.pythonPath);
+    log.info('this.ffmpegPath:', this.ffmpegPath);
+    log.info('this.pythonPath exists:', fs.existsSync(this.pythonPath));
+    log.info('this.ffmpegPath exists:', fs.existsSync(this.ffmpegPath));
+
+    // Check parent directory contents
+    const parentDir = path.dirname(this.resourcesPath);
+    log.info('Parent directory:', parentDir);
+    if (fs.existsSync(parentDir)) {
+      log.info('Parent dir contents:', fs.readdirSync(parentDir));
+    }
+
+    // Check resources directory contents
+    if (fs.existsSync(this.resourcesPath)) {
+      log.info('resourcesPath contents:', fs.readdirSync(this.resourcesPath));
+    } else {
+      log.info('resourcesPath does NOT exist');
+    }
+    log.info('==================================================');
+    // ===== END DIAGNOSTIC LOGS =====
 
     // Ensure directories exist
     if (!fs.existsSync(this.tempPath)) {
@@ -99,10 +135,7 @@ class DependencyManager {
 
   // Check if all required Python packages are installed
   checkAllPythonPackages() {
-    const requiredPackages = [
-      'pip', 'yt-dlp', 'demucs', 'numpy', 'scipy', 'librosa', 'soundfile',
-      'torch', 'torchaudio', 'torchvision', 'torchcodec'
-    ];
+    const requiredPackages = this.getRequiredPackages();
 
     const missing = [];
     for (const pkg of requiredPackages) {
@@ -113,6 +146,17 @@ class DependencyManager {
 
     log.info('Required packages status:', { total: requiredPackages.length, missing });
     return missing;
+  }
+
+  // Get list of required packages based on architecture
+  getRequiredPackages() {
+    if (this.targetArch === 'arm64') {
+      // ARM64: Use ONNX runtime instead of PyTorch/demucs
+      return ['yt-dlp', 'numpy', 'scipy', 'librosa', 'soundfile', 'onnxruntime'];
+    }
+    // x64: Full PyTorch + demucs stack
+    return ['pip', 'yt-dlp', 'demucs', 'numpy', 'scipy', 'librosa', 'soundfile',
+            'torch', 'torchaudio', 'torchvision', 'torchcodec'];
   }
 
   checkFFmpeg() {
@@ -420,7 +464,7 @@ class DependencyManager {
 
       // Install basic audio processing packages (no PyTorch for ARM64 - use ONNX instead)
       onProgress(65);
-      await this.asyncExec(`"${pythonExe}" -m pip install yt-dlp numpy scipy librosa soundfile onnxruntime onnxruntime-directml --no-input`, onProgress, (p) => onProgress(65 + p * 0.3));
+      await this.asyncExec(`"${pythonExe}" -m pip install yt-dlp numpy scipy librosa soundfile onnxruntime --only-binary=:all: --no-input`, onProgress, (p) => onProgress(65 + p * 0.3));
       log.info('Basic packages and ONNX runtime installed');
 
       // Cleanup
@@ -469,25 +513,29 @@ class DependencyManager {
     }
 
     // Install basic packages if any are missing
-    const basicPackages = ['yt-dlp', 'demucs', 'numpy', 'scipy', 'librosa', 'soundfile'];
+    const basicPackages = this.targetArch === 'arm64'
+      ? ['yt-dlp', 'numpy', 'scipy', 'librosa', 'soundfile', 'onnxruntime']
+      : ['yt-dlp', 'demucs', 'numpy', 'scipy', 'librosa', 'soundfile'];
     const missingBasic = basicPackages.filter(p => missing.includes(p));
     if (missingBasic.length > 0) {
       log.info('Installing missing basic packages:', missingBasic);
       onProgress(65);
-      await this.asyncExec(`"${pythonExe}" -m pip install ${missingBasic.join(' ')} --no-input`, onProgress, (p) => onProgress(65 + p * 0.05));
+      // Use --only-binary=:all: to prevent maturin/rust compilation requirement
+      await this.asyncExec(`"${pythonExe}" -m pip install ${missingBasic.join(' ')} --only-binary=:all: --no-input`, onProgress, (p) => onProgress(65 + p * 0.05));
       log.info('Basic packages installed');
     }
 
-    // Install PyTorch if missing (use torch 2.9.0 which works with soundfile)
-    if (missing.includes('torch') || missing.includes('torchaudio') || missing.includes('torchvision')) {
+    // Install PyTorch if missing (x64 only - use torch 2.9.0 which works with soundfile)
+    if (this.targetArch !== 'arm64' &&
+        (missing.includes('torch') || missing.includes('torchaudio') || missing.includes('torchvision'))) {
       log.info('Installing PyTorch CUDA 2.9.0...');
       onProgress(70);
       await this.asyncExec(`"${pythonExe}" -m pip install torch==2.9.0+cu128 torchaudio==2.9.0+cu128 torchvision==0.24.0+cu128 --index-url https://download.pytorch.org/whl/cu128 --no-input`, onProgress, (p) => onProgress(70 + p * 0.2));
       log.info('PyTorch installed');
     }
 
-    // Install torchcodec if missing (use PyPI instead of PyTorch repo)
-    if (missing.includes('torchcodec')) {
+    // Install torchcodec if missing (x64 only - use PyPI instead of PyTorch repo)
+    if (this.targetArch !== 'arm64' && missing.includes('torchcodec')) {
       log.info('Installing torchcodec 0.9.1 from PyPI...');
       onProgress(90);
       try {
