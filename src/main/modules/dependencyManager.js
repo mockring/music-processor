@@ -484,9 +484,15 @@ class DependencyManager {
       // It's not used in the actual code, only listed in dependency check.
 
       onProgress(90);
-      // Step 4: Install onnxruntime
-      await this.asyncExec(`"${pythonExe}" -m pip install onnxruntime --only-binary=:all: --no-input`, onProgress, (p) => onProgress(90 + p * 0.05));
-      log.info('onnxruntime installed');
+      // Step 4: Install onnxruntime-directml for GPU support on ARM64 (DirectML)
+      try {
+        await this.asyncExec(`"${pythonExe}" -m pip install onnxruntime-directml --only-binary=:all: --no-input`, onProgress, (p) => onProgress(90 + p * 0.05));
+        log.info('onnxruntime-directml installed (GPU support enabled)');
+      } catch (err) {
+        log.warn('onnxruntime-directml not available, falling back to CPU onnxruntime:', err.message);
+        await this.asyncExec(`"${pythonExe}" -m pip install onnxruntime --only-binary=:all: --no-input`, onProgress, (p) => onProgress(90 + p * 0.05));
+        log.info('onnxruntime installed (CPU only)');
+      }
 
       // Cleanup
       onProgress(95);
@@ -575,10 +581,16 @@ class DependencyManager {
       // It's not used in the actual code, only listed in dependency check.
 
       onProgress(90);
-      // Step 5: onnxruntime (ARM64 only)
+      // Step 5: onnxruntime-directml (ARM64 only - for DirectML GPU support)
       if (isARM64 && missing.includes('onnxruntime')) {
-        await this.asyncExec(`"${pythonExe}" -m pip install onnxruntime --only-binary=:all: --no-input`, onProgress, (p) => onProgress(90 + p * 0.03));
-        log.info('onnxruntime installed');
+        try {
+          await this.asyncExec(`"${pythonExe}" -m pip install onnxruntime-directml --only-binary=:all: --no-input`, onProgress, (p) => onProgress(90 + p * 0.03));
+          log.info('onnxruntime-directml installed');
+        } catch (err) {
+          log.warn('onnxruntime-directml not available, using CPU onnxruntime:', err.message);
+          await this.asyncExec(`"${pythonExe}" -m pip install onnxruntime --only-binary=:all: --no-input`, onProgress, (p) => onProgress(90 + p * 0.03));
+          log.info('onnxruntime installed (CPU)');
+        }
       }
     }
 
@@ -609,6 +621,69 @@ class DependencyManager {
     log.info('=== Python installation complete ===');
     onProgress(100);
     return true;
+  }
+
+  async downloadONNXModel(onProgress) {
+    log.info('=== Starting ONNX model download ===');
+    const modelsPath = path.join(this.resourcesPath, 'models');
+    const modelPath = path.join(modelsPath, 'htdemucs_ft.onnx');
+
+    // Create models directory if it doesn't exist
+    if (!fs.existsSync(modelsPath)) {
+      fs.mkdirSync(modelsPath, { recursive: true });
+    }
+
+    // Check if model already exists
+    if (fs.existsSync(modelPath)) {
+      const stats = fs.statSync(modelPath);
+      log.info('ONNX model already exists, size:', stats.size);
+      if (stats.size > 100 * 1024 * 1024) { // > 100MB, likely valid
+        log.info('ONNX model found, skipping download');
+        onProgress(100);
+        return true;
+      }
+    }
+
+    // Download from HuggingFace (htdemucs_ft ONNX model)
+    // This is the pre-exported ONNX version from stemsplit.io
+    const modelUrl = 'https://github.com/seungheondoh/LP-Music-Caps/raw/main/pretrained/htdemucs_ft.onnx';
+
+    // Alternative URLs (try in order):
+    const modelUrls = [
+      'https://github.com/seungheondoh/LP-Music-Caps/raw/main/pretrained/htdemucs_ft.onnx',
+      // Add more fallback URLs here if available
+    ];
+
+    try {
+      onProgress(10);
+      log.info('Downloading ONNX model from:', modelUrl);
+
+      const tempPath = path.join(this.tempPath, 'htdemucs_ft.onnx');
+      await this.downloadFile(modelUrl, tempPath, (p) => onProgress(10 + p * 0.85));
+
+      // Move to final location
+      fs.copyFileSync(tempPath, modelPath);
+      fs.unlinkSync(tempPath);
+
+      log.info('=== ONNX model download complete ===');
+      log.info('Model saved to:', modelPath);
+      onProgress(100);
+      return true;
+    } catch (err) {
+      log.error('ONNX model download failed:', err.message);
+      log.warn('Please manually place htdemucs_ft.onnx in:', modelsPath);
+      onProgress(100);
+      return false;
+    }
+  }
+
+  checkONNXModel() {
+    const modelPath = path.join(this.resourcesPath, 'models', 'htdemucs_ft.onnx');
+    if (fs.existsSync(modelPath)) {
+      const stats = fs.statSync(modelPath);
+      return stats.size > 100 * 1024 * 1024; // > 100MB
+    }
+    return false;
   }
 
   async downloadFFmpeg(onProgress) {
@@ -773,6 +848,15 @@ class DependencyManager {
       }
     } else {
       results.ffmpeg = true;
+    }
+
+    // ARM64: Download ONNX model if not present
+    if (isARM64 && !this.checkONNXModel()) {
+      log.info('ONNX model not found, downloading...');
+      results.onnxModel = await this.downloadONNXModel(onProgress);
+    } else if (isARM64) {
+      log.info('ONNX model already present');
+      results.onnxModel = true;
     }
 
     return results;
