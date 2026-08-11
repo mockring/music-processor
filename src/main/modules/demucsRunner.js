@@ -339,87 +339,46 @@ class DemucsRunner {
     return this.getPythonExePath();
   }
 
-  // ARM64: Separate audio using Python ONNX runtime (via subprocess)
+  // ARM64: Separate audio using demucs-onnx package (auto-downloads ONNX model)
   async separateONNX(audioPath, onProgress) {
     const inputDir = path.dirname(audioPath);
-    const modelPath = path.join(this.getResourcesPath(), 'models', 'htdemucs_ft.onnx');
     const tempDir = this.fileManager.getTempDir();
     this.reset();
 
-    // Create a Python script for ONNX inference
+    // Use demucs-onnx Python package (auto-downloads model from Hugging Face)
     const pythonScript = `
 import sys
-import numpy as np
-import onnxruntime as ort
-
-# Get input audio path from command line
-audio_path = sys.argv[1]
-model_path = sys.argv[2]
-output_dir = sys.argv[3]
-
-# Create session with DirectML (GPU) or CPU
-sess_options = ort.SessionOptions()
-sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-
-try:
-    session = ort.InferenceSession(model_path, sess_options, providers=['DirectML', 'CPU'])
-except Exception as e:
-    print(f"DirectML failed: {e}, falling back to CPU")
-    session = ort.InferenceSession(model_path, sess_options, providers=['CPU'])
-
-# Load and preprocess audio using ffmpeg
-import subprocess
-import tempfile
 import os
+import numpy as np
+import soundfile as sf
+from demucs_onnx import Separator
 
-# Convert audio to 16kHz mono float32
-temp_wav = os.path.join(tempfile.gettempdir(), 'temp_input.wav')
-subprocess.run([
-    'ffmpeg', '-y', '-i', audio_path,
-    '-ar', '16000', '-ac', '1', '-f', 'f32le', temp_wav
-], check=True, capture_output=True)
+audio_path = sys.argv[1]
+output_dir = sys.argv[2]
 
-# Read audio samples
-audio_data = np.frombuffer(open(temp_wav, 'rb').read(), dtype=np.float32)
-os.unlink(temp_wav)
+# Create separator (auto-downloads model from Hugging Face on first run)
+separator = Separator(model='htdemucs_ft', device='cpu')
 
-# Create input tensor (batch=1, channels=1, time)
-audio_tensor = audio_data.reshape(1, 1, -1).astype(np.float32)
+# Load audio
+audio, sr = sf.read(audio_path, dtype='float32')
+if audio.ndim == 1:
+    audio = np.stack([audio, audio], axis=0)  # mono -> stereo
+elif audio.ndim == 2 and audio.shape[0] == 1:
+    audio = np.repeat(audio, 2, axis=0)  # mono -> stereo
 
-# Run inference
-feeds = {'audio': audio_tensor}
-results = session.run(None, feeds)
+# Separate
+print("Starting separation...", flush=True)
+sources = separator.separate(audio)
 
-# stems = ['vocals', 'drums', 'bass', 'other']
+# Save stems
 stems = ['vocals', 'drums', 'bass', 'other']
-output_paths = []
+for stem_name in stems:
+    if stem_name in sources:
+        stem_path = os.path.join(output_dir, f'{stem_name}.wav')
+        sf.write(stem_path, sources[stem_name], sr, subtype='PCM_16')
+        print(f"Saved {stem_name}", flush=True)
 
-for i, stem_name in enumerate(stems):
-    stem_data = results[i].squeeze()  # Remove batch and channel dims
-
-    # Convert float32 to int16
-    stem_int16 = np.clip(stem_data * 32767, -32768, 32767).astype(np.int16)
-
-    # Write to WAV file
-    stem_path = os.path.join(output_dir, f'{stem_name}.wav')
-
-    # Write raw PCM
-    raw_path = stem_path.replace('.wav', '.raw')
-    with open(raw_path, 'wb') as f:
-        f.write(stem_int16.tobytes())
-
-    # Convert raw PCM to WAV
-    subprocess.run([
-        'ffmpeg', '-y', '-f', 's16le', '-ar', '16000', '-ac', '1',
-        '-i', raw_path, stem_path
-    ], check=True, capture_output=True)
-
-    os.unlink(raw_path)
-    output_paths.append(stem_path)
-    print(f"Processed {stem_name}")
-
-# Mix non-vocal stems for instrumental
-print("Mixing instrumental...")
+print("SEPARATION_COMPLETE")
 `;
 
     return new Promise((resolve, reject) => {
@@ -435,18 +394,33 @@ print("Mixing instrumental...")
       const scriptPath = path.join(tempDir, 'onnx_inference.py');
       fs.writeFileSync(scriptPath, pythonScript);
 
-      const args = [scriptPath, audioPath, modelPath, tempDir];
+      const args = [scriptPath, audioPath, tempDir];
 
-      log.info('Running Demucs separation with ONNX + DirectML');
+      log.info('Running Demucs separation with demucs-onnx (CPU)');
 
       const python = spawn(pythonExe, args, { env });
       this.currentProcess = python;
 
       let stderrData = '';
+      let stdoutData = '';
+
+      python.stdout.on('data', (data) => {
+        if (this.isCancelled) return;
+        stdoutData += data.toString();
+        if (stdoutData.includes('SEPARATION_COMPLETE')) {
+          onProgress(90);
+        }
+      });
 
       python.stderr.on('data', (data) => {
         if (this.isCancelled) return;
         stderrData += data.toString();
+        // Parse progress if available
+        const match = stderrData.match(/(\d+)%/);
+        if (match) {
+          const p = parseInt(match[1], 10);
+          onProgress(Math.min(p, 90));
+        }
       });
 
       python.on('error', (error) => {

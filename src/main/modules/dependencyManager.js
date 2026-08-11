@@ -151,9 +151,8 @@ class DependencyManager {
   // Get list of required packages based on architecture
   getRequiredPackages() {
     if (this.targetArch === 'arm64') {
-      // ARM64: Use ONNX runtime instead of PyTorch/demucs
-      // Skipping librosa due to dependency conflicts on ARM64 - it's not actually used in the code
-      return ['yt-dlp', 'numpy', 'scipy', 'soundfile', 'onnxruntime'];
+      // ARM64: Use demucs-onnx (auto-downloads ONNX model) + onnxruntime (CPU)
+      return ['yt-dlp', 'numpy', 'scipy', 'soundfile', 'onnxruntime', 'demucs-onnx'];
     }
     // x64: Full PyTorch + demucs stack
     return ['pip', 'yt-dlp', 'demucs', 'numpy', 'scipy', 'librosa', 'soundfile',
@@ -483,15 +482,18 @@ class DependencyManager {
       // Note: librosa is skipped on ARM64 due to dependency conflicts.
       // It's not used in the actual code, only listed in dependency check.
 
-      onProgress(90);
-      // Step 4: Install onnxruntime-directml for GPU support on ARM64 (DirectML)
+      onProgress(88);
+      // Step 4: Install onnxruntime (CPU version, has ARM64 wheel)
+      await this.asyncExec(`"${pythonExe}" -m pip install onnxruntime --only-binary=:all: --no-input`, onProgress, (p) => onProgress(88 + p * 0.05));
+      log.info('onnxruntime installed (CPU)');
+
+      onProgress(95);
+      // Step 5: Install demucs-onnx (auto-downloads ONNX model from Hugging Face)
       try {
-        await this.asyncExec(`"${pythonExe}" -m pip install onnxruntime-directml --only-binary=:all: --no-input`, onProgress, (p) => onProgress(90 + p * 0.05));
-        log.info('onnxruntime-directml installed (GPU support enabled)');
+        await this.asyncExec(`"${pythonExe}" -m pip install demucs-onnx --no-input`, onProgress, (p) => onProgress(95 + p * 0.05));
+        log.info('demucs-onnx installed (will auto-download ONNX model on first use)');
       } catch (err) {
-        log.warn('onnxruntime-directml not available, falling back to CPU onnxruntime:', err.message);
-        await this.asyncExec(`"${pythonExe}" -m pip install onnxruntime --only-binary=:all: --no-input`, onProgress, (p) => onProgress(90 + p * 0.05));
-        log.info('onnxruntime installed (CPU only)');
+        log.warn('demucs-onnx install failed:', err.message);
       }
 
       // Cleanup
@@ -543,7 +545,7 @@ class DependencyManager {
     // Split into multiple steps to avoid dependency conflicts on ARM64
     const isARM64 = this.targetArch === 'arm64';
     const basicPackages = isARM64
-      ? ['yt-dlp', 'numpy', 'scipy', 'soundfile', 'onnxruntime']
+      ? ['yt-dlp', 'numpy', 'scipy', 'soundfile', 'onnxruntime', 'demucs-onnx']
       : ['yt-dlp', 'demucs', 'numpy', 'scipy', 'librosa', 'soundfile'];
 
     if (missing.length > 0 && basicPackages.some(p => missing.includes(p))) {
@@ -621,69 +623,6 @@ class DependencyManager {
     log.info('=== Python installation complete ===');
     onProgress(100);
     return true;
-  }
-
-  async downloadONNXModel(onProgress) {
-    log.info('=== Starting ONNX model download ===');
-    const modelsPath = path.join(this.resourcesPath, 'models');
-    const modelPath = path.join(modelsPath, 'htdemucs_ft.onnx');
-
-    // Create models directory if it doesn't exist
-    if (!fs.existsSync(modelsPath)) {
-      fs.mkdirSync(modelsPath, { recursive: true });
-    }
-
-    // Check if model already exists
-    if (fs.existsSync(modelPath)) {
-      const stats = fs.statSync(modelPath);
-      log.info('ONNX model already exists, size:', stats.size);
-      if (stats.size > 100 * 1024 * 1024) { // > 100MB, likely valid
-        log.info('ONNX model found, skipping download');
-        onProgress(100);
-        return true;
-      }
-    }
-
-    // Download from HuggingFace (htdemucs_ft ONNX model)
-    // This is the pre-exported ONNX version from stemsplit.io
-    const modelUrl = 'https://github.com/seungheondoh/LP-Music-Caps/raw/main/pretrained/htdemucs_ft.onnx';
-
-    // Alternative URLs (try in order):
-    const modelUrls = [
-      'https://github.com/seungheondoh/LP-Music-Caps/raw/main/pretrained/htdemucs_ft.onnx',
-      // Add more fallback URLs here if available
-    ];
-
-    try {
-      onProgress(10);
-      log.info('Downloading ONNX model from:', modelUrl);
-
-      const tempPath = path.join(this.tempPath, 'htdemucs_ft.onnx');
-      await this.downloadFile(modelUrl, tempPath, (p) => onProgress(10 + p * 0.85));
-
-      // Move to final location
-      fs.copyFileSync(tempPath, modelPath);
-      fs.unlinkSync(tempPath);
-
-      log.info('=== ONNX model download complete ===');
-      log.info('Model saved to:', modelPath);
-      onProgress(100);
-      return true;
-    } catch (err) {
-      log.error('ONNX model download failed:', err.message);
-      log.warn('Please manually place htdemucs_ft.onnx in:', modelsPath);
-      onProgress(100);
-      return false;
-    }
-  }
-
-  checkONNXModel() {
-    const modelPath = path.join(this.resourcesPath, 'models', 'htdemucs_ft.onnx');
-    if (fs.existsSync(modelPath)) {
-      const stats = fs.statSync(modelPath);
-      return stats.size > 100 * 1024 * 1024; // > 100MB
-    }
-    return false;
   }
 
   async downloadFFmpeg(onProgress) {
@@ -850,12 +789,9 @@ class DependencyManager {
       results.ffmpeg = true;
     }
 
-    // ARM64: Download ONNX model if not present
-    if (isARM64 && !this.checkONNXModel()) {
-      log.info('ONNX model not found, downloading...');
-      results.onnxModel = await this.downloadONNXModel(onProgress);
-    } else if (isARM64) {
-      log.info('ONNX model already present');
+    // ARM64: ONNX model will be auto-downloaded by demucs-onnx on first use
+    if (isARM64) {
+      log.info('ARM64: ONNX model will be auto-downloaded by demucs-onnx on first use');
       results.onnxModel = true;
     }
 
