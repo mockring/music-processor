@@ -7,8 +7,12 @@ This software includes the following open source components:
 ---
 
 ## yt-dlp
-**License:** Unlicense (Public Domain)
-**Website:** https://github.com/yt-dlp/yt-dlp
+**License:** GPLv3+ for the official Windows executable downloaded directly from the [yt-dlp releases](https://github.com/yt-dlp/yt-dlp/releases). [Third-party notices](https://github.com/yt-dlp/yt-dlp/blob/master/THIRD_PARTY_LICENSES.txt)
+
+---
+
+## Deno
+Deno is downloaded directly from the [Deno releases](https://github.com/denoland/deno/releases) and is available under the [MIT License](https://github.com/denoland/deno/blob/main/LICENSE.md).
 
 ---
 

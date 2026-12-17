@@ -1293,3 +1293,16 @@ body {
   background: linear-gradient(90deg, var(--accent-primary), #ff7b8a);
   transition: width 0.3s ease;
 }
+.update-card {
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.update-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}

@@ -14,10 +14,15 @@
         <div class="logo">&#127925;</div>
         <div class="header-text">
           <h1>Music Ring</h1>
-          <span class="version">v1.1.0</span>
+          <span class="version" id="app-version"></span>
         </div>
       </div>
     </header>
+
+    <section id="app-update" class="folder-card update-card hidden" aria-label="程式更新">
+      <span id="app-update-status" role="status"></span>
+      <button id="app-update-action" type="button" class="btn btn-small hidden"></button>
+    </section>
 
     <section class="input-section">
       <div class="input-row">
@@ -224,10 +229,16 @@
         <span class="about-arrow" id="about-arrow">&#9660;</span>
       </button>
       <div class="about-content hidden" id="about-content">
+        <div class="about-card update-controls">
+          <button id="check-app-update" type="button" class="btn btn-small">檢查程式更新</button>
+          <button id="update-download-tools" type="button" class="btn btn-small">更新 YouTube 下載元件</button>
+          <span id="download-tools-status" role="status"></span>
+        </div>
         <div class="about-card">
           <h3>開源元件</h3>
           <ul class="license-list">
-            <li><strong>yt-dlp</strong> — Unlicense (公眾領域)</li>
+            <li><strong>yt-dlp</strong> — 官方 Windows 執行檔 GPLv3+</li>
+            <li><strong>Deno</strong> — MIT License</li>
             <li><strong>Demucs</strong> — MIT License (Facebook Research)</li>
             <li><strong>FFmpeg</strong> — LGPL v2.1 / GPL</li>
             <li><strong>PyTorch</strong> — BSD-style License</li>
@@ -247,6 +258,7 @@
     </footer>
   </div>
 
+  <script src="updates.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

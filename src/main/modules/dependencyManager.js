@@ -152,10 +152,10 @@ class DependencyManager {
   getRequiredPackages() {
     if (this.targetArch === 'arm64') {
       // ARM64: Use demucs-onnx (auto-downloads ONNX model) + onnxruntime (CPU)
-      return ['yt-dlp', 'numpy', 'scipy', 'soundfile', 'onnxruntime', 'demucs-onnx'];
+      return ['numpy', 'scipy', 'soundfile', 'onnxruntime', 'demucs-onnx'];
     }
     // x64: Full PyTorch + demucs stack
-    return ['pip', 'yt-dlp', 'demucs', 'numpy', 'scipy', 'librosa', 'soundfile',
+    return ['pip', 'demucs', 'numpy', 'scipy', 'librosa', 'soundfile',
             'torch', 'torchaudio', 'torchvision', 'torchcodec'];
   }
 
@@ -371,7 +371,7 @@ class DependencyManager {
       // Install all required packages for GPU support
       // First: basic audio processing packages
       onProgress(65);
-      await this.asyncExec(`"${pythonExe}" -m pip install yt-dlp demucs numpy scipy librosa soundfile --no-input`, onProgress, (p) => onProgress(65 + p * 0.05));
+      await this.asyncExec(`"${pythonExe}" -m pip install demucs numpy scipy librosa soundfile --no-input`, onProgress, (p) => onProgress(65 + p * 0.05));
       log.info('Basic packages installed');
 
       // Second: PyTorch with CUDA 12.8 (torch 2.9.0 works with soundfile instead of torchcodec)
@@ -475,10 +475,6 @@ class DependencyManager {
       log.info('soundfile installed');
 
       onProgress(80);
-      // Step 3: Install yt-dlp
-      await this.asyncExec(`"${pythonExe}" -m pip install yt-dlp --only-binary=:all: --no-input`, onProgress, (p) => onProgress(80 + p * 0.05));
-      log.info('yt-dlp installed');
-
       // Note: librosa is skipped on ARM64 due to dependency conflicts.
       // It's not used in the actual code, only listed in dependency check.
 
@@ -545,8 +541,8 @@ class DependencyManager {
     // Split into multiple steps to avoid dependency conflicts on ARM64
     const isARM64 = this.targetArch === 'arm64';
     const basicPackages = isARM64
-      ? ['yt-dlp', 'numpy', 'scipy', 'soundfile', 'onnxruntime', 'demucs-onnx']
-      : ['yt-dlp', 'demucs', 'numpy', 'scipy', 'librosa', 'soundfile'];
+      ? ['numpy', 'scipy', 'soundfile', 'onnxruntime', 'demucs-onnx']
+      : ['demucs', 'numpy', 'scipy', 'librosa', 'soundfile'];
 
     if (missing.length > 0 && basicPackages.some(p => missing.includes(p))) {
       log.info('Installing missing basic packages for', this.targetArch);
@@ -566,12 +562,6 @@ class DependencyManager {
       }
 
       onProgress(75);
-      // Step 3: yt-dlp
-      if (missing.includes('yt-dlp')) {
-        await this.asyncExec(`"${pythonExe}" -m pip install yt-dlp --only-binary=:all: --no-input`, onProgress, (p) => onProgress(75 + p * 0.03));
-        log.info('yt-dlp installed');
-      }
-
       onProgress(80);
       // Step 4: demucs (x64 only)
       if (!isARM64 && missing.includes('demucs')) {

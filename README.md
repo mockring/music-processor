@@ -9,16 +9,7 @@
 ### 1. Node.js
 - 下載並安裝 Node.js (建議 v18+): https://nodejs.org/
 
-### 2. yt-dlp
-```bash
-# 使用 pip 安裝
-pip install yt-dlp
-
-# 或使用 npm 安裝
-npm install -g yt-dlp
-```
-
-### 3. ffmpeg
+### 2. ffmpeg
 ```bash
 # Windows (使用 winget)
 winget install ffmpeg
@@ -26,7 +17,7 @@ winget install ffmpeg
 # 或下載並加入 PATH: https://ffmpeg.org/download.html
 ```
 
-### 4. Demucs (用於人聲分離)
+### 3. Demucs (用於人聲分離)
 ```bash
 pip install demucs
 ```
@@ -52,10 +43,20 @@ npm run build
 
 建構完成後，exe 檔案會在 `dist/` 目錄中。
 
+## Windows 更新
+
+已安裝 v1.1.0 的使用者可下載 v1.1.1 安裝程式覆蓋安裝。序號和機器識別資料存放於使用者設定檔。若安裝程式清除原本的 Python 或 FFmpeg，首次開啟時會提示重新安裝依賴。
+
+從 v1.1.1 起，Windows x64 版啟動時會檢查 GitHub Releases。有新版時，按「下載更新」，下載後按「重新啟動並安裝」。也可在「關於」手動檢查。
+
+第一次處理 YouTube 網址時，程式會下載官方 yt-dlp 和 Deno。之後可在「關於」按「更新 YouTube 下載元件」，獨立更新這兩個元件。
+
+發布 Windows x64 版本時，以同一次建置產出的安裝程式、blockmap 和 latest.yml 建立 GitHub Release，並保留檔名。ARM64 建置位於 dist/arm64，使用獨立安裝檔手動更新。
+
 ## 功能說明
 
 ### 下載網路音樂
-- 複製網路影片連結（支援 YouTube 等）
+- 複製 YouTube 影片連結
 - 貼上至 URL 輸入框
 - 點擊 "下載並處理"
 

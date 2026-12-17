@@ -5,6 +5,7 @@ const log = require('electron-log');
 const { autoUpdater } = require('electron-updater');
 const { URLValidator } = require('./modules/urlValidator');
 const { Downloader } = require('./modules/downloader');
+const { DownloadTools } = require('./modules/downloadTools');
 const { AudioProcessor } = require('./modules/audioProcessor');
 const { DemucsRunner } = require('./modules/demucsRunner');
 const { FileManager } = require('./modules/fileManager');
@@ -19,8 +20,12 @@ log.transports.console.level = 'debug';
 let mainWindow;
 let softwareLicenseManager;
 let dependencyManager;
-let isProcessCancelled = false; // Cancellation flag
-let currentDemucsRunner = null; // Track current DemucsRunner instance for cancellation
+let activeProcessing = null;
+let dependencyInstallation = null;
+let downloadTools;
+let appUpdateStatus = { status: 'idle' };
+let updateCheck;
+let updateDownload;
 let apiBaseUrl = process.env.API_URL || 'https://music-ring.vercel.app/api/v1';
 const softwareApiKey = process.env.SOFTWARE_API_KEY || '';
 
@@ -100,15 +105,15 @@ app.whenReady().then(async () => {
     // The renderer will show the install dialog
   }
 
-  createWindow();
+  downloadTools = new DownloadTools(app.getPath('userData'));
   initAutoUpdater();
-  checkForUpdates();
+  createWindow();
 });
 
 function initAutoUpdater() {
   autoUpdater.logger = log;
   autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.autoInstallOnAppQuit = false;
 
   autoUpdater.on('checking-for-update', () => {
     log.info('Checking for updates...');
@@ -117,7 +122,7 @@ function initAutoUpdater() {
 
   autoUpdater.on('update-available', (info) => {
     log.info('Update available:', info.version);
-    sendUpdateStatus('available', info);
+    sendUpdateStatus('available', { version: info.version });
   });
 
   autoUpdater.on('update-not-available', (info) => {
@@ -127,34 +132,25 @@ function initAutoUpdater() {
 
   autoUpdater.on('download-progress', (progress) => {
     log.info(`Download speed: ${progress.bytesPerSecond} - Downloaded ${progress.percent}%`);
-    sendUpdateStatus('downloading', progress);
+    sendUpdateStatus('downloading', { percent: progress.percent });
   });
 
   autoUpdater.on('update-downloaded', (info) => {
     log.info('Update downloaded:', info.version);
-    sendUpdateStatus('downloaded', info);
+    sendUpdateStatus('downloaded', { version: info.version });
   });
 
   autoUpdater.on('error', (err) => {
     log.error('Auto-updater error:', err);
-    sendUpdateStatus('error', { message: err.message });
+    sendUpdateStatus('error');
   });
 }
 
 function sendUpdateStatus(status, data = {}) {
+  appUpdateStatus = { status, ...data };
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('update-status', { status, ...data });
+    mainWindow.webContents.send('update-status', appUpdateStatus);
   }
-}
-
-function checkForUpdates() {
-  if (!app.isPackaged) {
-    log.info('Skipping update check in development mode');
-    return;
-  }
-  autoUpdater.checkForUpdates().catch(err => {
-    log.error('Check for updates failed:', err);
-  });
 }
 
 app.on('window-all-closed', () => {
@@ -196,13 +192,14 @@ ipcMain.handle('select-local-file', async () => {
 });
 
 ipcMain.handle('process', async (event, options) => {
+  if (activeProcessing) return { success: false, error: '已有音訊正在處理' };
   const { url, localFile, localFileName, pitch, removeVocal, outputFolder, format, bitrate, multiStem, stems } = options;
   const fileManager = new FileManager(outputFolder);
-  const downloader = new Downloader(fileManager);
+  const downloader = new Downloader(fileManager, downloadTools, dependencyManager.getFFmpegBinPath());
   const audioProcessor = new AudioProcessor(fileManager);
   const demucsRunner = new DemucsRunner(fileManager);
-  currentDemucsRunner = demucsRunner;
   const audioConverter = new AudioConverter(fileManager);
+  activeProcessing = [downloader, audioProcessor, demucsRunner, audioConverter];
 
   try {
     fileManager.ensureDirectories();
@@ -223,7 +220,7 @@ ipcMain.handle('process', async (event, options) => {
       videoTitle = path.basename(localFileName, path.extname(localFileName));
     } else {
       // Download from YouTube
-      sendProgress('下載中', 5);
+      sendProgress(downloadTools.installed ? '下載中' : '安裝 YouTube 下載元件', 5);
 
       const downloadResult = await downloader.download(url, (percent) => {
         const adjusted = Math.min(5 + percent * 0.2, 25);
@@ -351,13 +348,13 @@ ipcMain.handle('process', async (event, options) => {
     }
 
     sendProgress('完成', 100);
-    currentDemucsRunner = null;
     return { success: true, filePath: finalPaths.join('\n') };
 
   } catch (error) {
     log.error('Process error:', error);
-    currentDemucsRunner = null;
     return { success: false, error: error.message };
+  } finally {
+    activeProcessing = null;
   }
 });
 
@@ -507,61 +504,55 @@ ipcMain.handle('get-trial-status', async () => {
   );
 });
 
+ipcMain.handle('get-update-status', () => appUpdateStatus);
+ipcMain.handle('get-app-version', () => app.getVersion());
+
 ipcMain.handle('check-for-updates', async () => {
-  if (!app.isPackaged) {
-    return { success: false, error: 'Cannot check for updates in development mode' };
-  }
-  try {
-    await autoUpdater.checkForUpdates();
-    return { success: true };
-  } catch (err) {
-    log.error('Manual update check failed:', err);
-    return { success: false, error: err.message };
-  }
+  if (!app.isPackaged) return { status: 'development' };
+  if (process.arch === 'arm64') return { status: 'manual-arm64' };
+  if (updateDownload || appUpdateStatus.status === 'downloaded') return appUpdateStatus;
+  updateCheck ??= autoUpdater.checkForUpdates().catch(error => {
+    log.error('Check for updates failed:', error);
+    sendUpdateStatus('error');
+  }).finally(() => { updateCheck = null; });
+  await updateCheck;
+  return appUpdateStatus;
 });
 
 ipcMain.handle('download-update', async () => {
-  if (!app.isPackaged) {
-    return { success: false, error: 'Cannot download updates in development mode' };
-  }
-  try {
-    autoUpdater.downloadUpdate();
-    return { success: true };
-  } catch (err) {
-    log.error('Download update failed:', err);
-    return { success: false, error: err.message };
-  }
+  if (updateDownload) return;
+  if (appUpdateStatus.status !== 'available') throw new Error('請重新檢查程式更新');
+  sendUpdateStatus('downloading', { percent: 0 });
+  updateDownload = autoUpdater.downloadUpdate().catch(error => {
+    log.error('App update download failed:', error);
+    sendUpdateStatus('error');
+  }).finally(() => { updateDownload = null; });
+  await updateDownload;
 });
 
-ipcMain.handle('install-update', async () => {
+ipcMain.handle('install-update', () => {
+  if (activeProcessing || dependencyInstallation || downloadTools.update) {
+    return { success: false, error: '請等目前的工作完成後再安裝更新' };
+  }
+  if (appUpdateStatus.status !== 'downloaded') {
+    return { success: false, error: '程式更新尚未下載完成' };
+  }
   autoUpdater.quitAndInstall(false, true);
+  return { success: true };
 });
 
-ipcMain.handle('get-app-version', async () => {
-  return app.getVersion();
+ipcMain.handle('update-download-tools', async () => {
+  if (activeProcessing) return { success: false, error: '請等音訊處理完成後再更新' };
+  try {
+    return { success: true, ...await downloadTools.updateTools() };
+  } catch (error) {
+    log.error('Download tools update failed:', error.message);
+    return { success: false, error: '更新下載元件失敗，請檢查網路後重試' };
+  }
 });
 
-ipcMain.handle('stop-process', async () => {
-  isProcessCancelled = true;
-
-  // Cancel all possible running processes
-  if (currentDemucsRunner) {
-    currentDemucsRunner.cancel();
-    log.info('DemucsRunner cancel called');
-  }
-  if (audioProcessor) {
-    audioProcessor.cancel();
-    log.info('AudioProcessor cancel called');
-  }
-  if (audioConverter) {
-    audioConverter.cancel();
-    log.info('AudioConverter cancel called');
-  }
-  if (downloader) {
-    downloader.cancel();
-    log.info('Downloader cancel called');
-  }
-
+ipcMain.handle('stop-process', () => {
+  for (const task of activeProcessing || []) task.cancel();
   return { success: true };
 });
 
@@ -593,10 +584,9 @@ ipcMain.handle('install-dependencies', async (event) => {
   );
 
   try {
-    return await Promise.race([
-      dependencyManager.installDependencies(sendProgress),
-      timeoutPromise
-    ]);
+    dependencyInstallation ??= dependencyManager.installDependencies(sendProgress)
+      .finally(() => { dependencyInstallation = null; });
+    return await Promise.race([dependencyInstallation, timeoutPromise]);
   } catch (err) {
     log.error('Dependency installation failed or timed out:', err);
     throw err;
